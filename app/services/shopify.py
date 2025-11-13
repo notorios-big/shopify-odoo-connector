@@ -145,10 +145,10 @@ class ShopifyWebhookProcessor:
                 }
 
             # Buscar el pedido en Odoo
-            order_ids = odoo_service.execute_kw(
-                'sale.order', 'search',
-                [[('client_order_ref', '=', order.name)]],
-                {'limit': 1}
+            order_ids = odoo_service.client.search(
+                'sale.order',
+                [('client_order_ref', '=', order.name)],
+                limit=1
             )
 
             if not order_ids:
@@ -161,14 +161,15 @@ class ShopifyWebhookProcessor:
 
                 # Actualizar estado de pago
                 payment_note = f"\n\n✓ Pago confirmado en Shopify\nGateway: {', '.join(order.payment_gateway_names)}"
-                odoo_service.execute_kw(
-                    'sale.order', 'write',
-                    [[sale_order_id], {'note': (order.note or '') + payment_note}]
+                odoo_service.client.write(
+                    'sale.order',
+                    [sale_order_id],
+                    {'note': (order.note or '') + payment_note}
                 )
 
                 # Confirmar el pedido automáticamente (opcional)
                 try:
-                    odoo_service.execute_kw('sale.order', 'action_confirm', [[sale_order_id]])
+                    odoo_service.client.call_method('sale.order', 'action_confirm', [sale_order_id])
                     logger.info(f"Confirmed sale order {sale_order_id}")
                 except Exception as confirm_error:
                     logger.warning(f"Could not auto-confirm order: {confirm_error}")

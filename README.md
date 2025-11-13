@@ -16,6 +16,12 @@ Sistema de sincronización automática mediante webhooks que captura pedidos de 
 - **Datos de facturación chilenos**: Parser automático de RUT, Giro y Razón Social
 - **Sistema de alertas**: Notificaciones por email para webhooks fallidos y productos no encontrados
 - **Procesamiento asíncrono**: Background tasks para respuesta rápida a Shopify
+- **Biblioteca reutilizable**: Cliente Odoo XML-RPC centralizado en `libraries/odoo_connector`
+
+## Documentación Adicional
+
+- **[Guía de Configuración de Webhooks en Shopify](SHOPIFY_WEBHOOK_SETUP.md)** - Tutorial paso a paso con capturas de pantalla
+- **[Biblioteca Odoo Connector](libraries/README.md)** - Documentación del cliente XML-RPC reutilizable
 
 ## Requisitos
 

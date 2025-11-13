@@ -1,71 +1,29 @@
-"""Servicio para conexión y operaciones con Odoo v17."""
-import xmlrpc.client
-from typing import Optional, Dict, List, Any, Tuple
+"""Servicio para operaciones con Odoo v17 específicas de Shopify."""
+from typing import Optional, Dict
 import logging
 from datetime import datetime
 import pytz
 
 from app.config import settings
-from app.models.shopify import ShopifyOrder, ShopifyAddress, ShopifyCustomer, ShopifyLineItem
+from app.models.shopify import ShopifyOrder
 from app.utils.parsers import ChileanBillingParser
 from app.services.email import email_service
+from libraries.odoo_connector.client import OdooClient
 
 logger = logging.getLogger(__name__)
 
 
 class OdooService:
-    """Servicio para interactuar con Odoo v17 mediante XML-RPC."""
+    """Servicio para interactuar con Odoo v17 para operaciones de Shopify."""
 
     def __init__(self):
-        """Inicializa la conexión a Odoo."""
-        self.url = settings.odoo_url
-        self.db = settings.odoo_db
-        self.username = settings.odoo_username
-        self.password = settings.odoo_password
-
-        # Endpoints XML-RPC
-        self.common = xmlrpc.client.ServerProxy(f'{self.url}/xmlrpc/2/common')
-        self.models = xmlrpc.client.ServerProxy(f'{self.url}/xmlrpc/2/object')
-
-        # Autenticación
-        self.uid = None
-        self._authenticate()
-
-    def _authenticate(self):
-        """Autentica con Odoo y obtiene el UID."""
-        try:
-            self.uid = self.common.authenticate(self.db, self.username, self.password, {})
-            if not self.uid:
-                raise Exception("Authentication failed")
-            logger.info(f"Successfully authenticated with Odoo. UID: {self.uid}")
-        except Exception as e:
-            logger.error(f"Odoo authentication error: {e}")
-            raise
-
-    def execute_kw(self, model: str, method: str, args: list, kwargs: dict = None) -> Any:
-        """
-        Ejecuta un método en un modelo de Odoo.
-
-        Args:
-            model: Nombre del modelo (ej: 'res.partner', 'sale.order')
-            method: Método a ejecutar (ej: 'search', 'create', 'write')
-            args: Argumentos posicionales
-            kwargs: Argumentos nombrados
-
-        Returns:
-            Resultado de la operación
-        """
-        if kwargs is None:
-            kwargs = {}
-
-        try:
-            return self.models.execute_kw(
-                self.db, self.uid, self.password,
-                model, method, args, kwargs
-            )
-        except Exception as e:
-            logger.error(f"Error executing {method} on {model}: {e}")
-            raise
+        """Inicializa la conexión a Odoo usando la biblioteca centralizada."""
+        self.client = OdooClient(
+            url=settings.odoo_url,
+            db=settings.odoo_db,
+            username=settings.odoo_username,
+            password=settings.odoo_password
+        )
 
     def find_or_create_partner(self, order: ShopifyOrder) -> int:
         """
@@ -108,7 +66,7 @@ class OdooService:
             search_domain.append(('phone', '=', billing_address.phone))
 
         # Buscar partner existente
-        partner_ids = self.execute_kw('res.partner', 'search', [search_domain], {'limit': 1})
+        partner_ids = self.client.search('res.partner', search_domain, limit=1)
 
         if partner_ids:
             partner_id = partner_ids[0]
@@ -163,9 +121,8 @@ class OdooService:
         if billing_info.get('rut') and ChileanBillingParser.validate_rut(billing_info['rut']):
             partner_vals['vat'] = billing_info['rut']
 
-        # Giro (campo industry_id o custom)
+        # Giro (campo comment)
         if billing_info.get('giro'):
-            # En Odoo, puedes usar un campo custom 'x_studio_giro' o similar
             partner_vals['comment'] = f"Giro: {billing_info['giro']}"
 
         # Dirección
@@ -187,7 +144,7 @@ class OdooService:
             })
 
         try:
-            partner_id = self.execute_kw('res.partner', 'create', [partner_vals])
+            partner_id = self.client.create('res.partner', partner_vals)
             logger.info(f"Created new partner: {partner_id} - {name}")
             return partner_id
         except Exception as e:
@@ -212,15 +169,12 @@ class OdooService:
 
         # Actualizar RUT si no existe
         if billing_info.get('rut') and ChileanBillingParser.validate_rut(billing_info['rut']):
-            partner_data = self.execute_kw(
-                'res.partner', 'read',
-                [[partner_id]], {'fields': ['vat']}
-            )
+            partner_data = self.client.read('res.partner', [partner_id], fields=['vat'])
             if partner_data and not partner_data[0].get('vat'):
                 update_vals['vat'] = billing_info['rut']
 
         if update_vals:
-            self.execute_kw('res.partner', 'write', [[partner_id], update_vals])
+            self.client.write('res.partner', [partner_id], update_vals)
             logger.info(f"Updated partner {partner_id}")
 
     def _get_country_id(self, country_code: Optional[str]) -> Optional[int]:
@@ -236,10 +190,10 @@ class OdooService:
         if not country_code:
             country_code = settings.default_country_code
 
-        country_ids = self.execute_kw(
-            'res.country', 'search',
-            [[('code', '=', country_code.upper())]],
-            {'limit': 1}
+        country_ids = self.client.search(
+            'res.country',
+            [('code', '=', country_code.upper())],
+            limit=1
         )
 
         return country_ids[0] if country_ids else None
@@ -271,11 +225,7 @@ class OdooService:
         elif state_name:
             search_domain.append(('name', 'ilike', state_name))
 
-        state_ids = self.execute_kw(
-            'res.country.state', 'search',
-            [search_domain],
-            {'limit': 1}
-        )
+        state_ids = self.client.search('res.country.state', search_domain, limit=1)
 
         return state_ids[0] if state_ids else None
 
@@ -292,10 +242,10 @@ class OdooService:
         if not sku:
             return None
 
-        product_ids = self.execute_kw(
-            'product.product', 'search',
-            [[('default_code', '=', sku)]],
-            {'limit': 1}
+        product_ids = self.client.search(
+            'product.product',
+            [('default_code', '=', sku)],
+            limit=1
         )
 
         return product_ids[0] if product_ids else None
@@ -330,17 +280,17 @@ class OdooService:
         # Mapear financial_status a términos de pago (si aplica)
         if order.financial_status == 'paid':
             # Buscar término de pago "Inmediato" o "Pago anticipado"
-            payment_term_ids = self.execute_kw(
-                'account.payment.term', 'search',
-                [[('name', 'ilike', 'inmediato')]],
-                {'limit': 1}
+            payment_term_ids = self.client.search(
+                'account.payment.term',
+                [('name', 'ilike', 'inmediato')],
+                limit=1
             )
             if payment_term_ids:
                 order_vals['payment_term_id'] = payment_term_ids[0]
 
         try:
             # Crear pedido
-            sale_order_id = self.execute_kw('sale.order', 'create', [order_vals])
+            sale_order_id = self.client.create('sale.order', order_vals)
             logger.info(f"Created sale order: {sale_order_id} for Shopify order {order.name}")
 
             # Crear líneas de pedido
@@ -352,9 +302,10 @@ class OdooService:
                 if order.fulfillments and order.fulfillments[0].tracking_number:
                     shipping_note += f"\nTracking: {order.fulfillments[0].tracking_number}"
 
-                self.execute_kw(
-                    'sale.order', 'write',
-                    [[sale_order_id], {'note': (order.note or '') + shipping_note}]
+                self.client.write(
+                    'sale.order',
+                    [sale_order_id],
+                    {'note': (order.note or '') + shipping_note}
                 )
 
             return sale_order_id
@@ -407,16 +358,16 @@ class OdooService:
             # Agregar impuestos si aplica
             # En Chile, generalmente usamos un solo impuesto (IVA 19%)
             if item.tax_lines:
-                tax_ids = self.execute_kw(
-                    'account.tax', 'search',
-                    [[('type_tax_use', '=', 'sale'), ('amount', '=', 19)]],
-                    {'limit': 1}
+                tax_ids = self.client.search(
+                    'account.tax',
+                    [('type_tax_use', '=', 'sale'), ('amount', '=', 19)],
+                    limit=1
                 )
                 if tax_ids:
                     line_vals['tax_id'] = [(6, 0, tax_ids)]
 
             try:
-                self.execute_kw('sale.order.line', 'create', [line_vals])
+                self.client.create('sale.order.line', line_vals)
                 logger.info(f"Created order line for product {product_id}")
             except Exception as e:
                 logger.error(f"Error creating order line: {e}")
@@ -434,10 +385,10 @@ class OdooService:
             ID del pedido en Odoo o None si no existe
         """
         # Buscar pedido por client_order_ref
-        order_ids = self.execute_kw(
-            'sale.order', 'search',
-            [[('client_order_ref', '=', shopify_order_name)]],
-            {'limit': 1}
+        order_ids = self.client.search(
+            'sale.order',
+            [('client_order_ref', '=', shopify_order_name)],
+            limit=1
         )
 
         if not order_ids:
@@ -456,13 +407,13 @@ class OdooService:
         if order.cancelled_at:
             # Cancelar pedido
             try:
-                self.execute_kw('sale.order', 'action_cancel', [[sale_order_id]])
+                self.client.call_method('sale.order', 'action_cancel', [sale_order_id])
                 logger.info(f"Cancelled sale order {sale_order_id}")
             except Exception as e:
                 logger.error(f"Error cancelling order: {e}")
 
         if update_vals:
-            self.execute_kw('sale.order', 'write', [[sale_order_id], update_vals])
+            self.client.write('sale.order', [sale_order_id], update_vals)
             logger.info(f"Updated sale order {sale_order_id}")
 
         return sale_order_id
