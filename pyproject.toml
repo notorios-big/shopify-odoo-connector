@@ -4,6 +4,7 @@ version = "1.0.0"
 description = "Sistema de sincronización automática mediante webhooks entre Shopify y Odoo v17"
 authors = ["Spacio Natural <picking@spacionatural.cl>"]
 readme = "README.md"
+package-mode = false
 
 [tool.poetry.dependencies]
 python = "^3.11"
